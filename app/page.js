@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { socket } from '../lib/socket';
+import { checkMessage, BLOCK_MESSAGES } from '../lib/filter';
 
 const EMOJIS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
 const LONG_PRESS_MS = 450;   // কতক্ষণ চেপে ধরলে রিঅ্যাকশন মেনু আসবে
@@ -279,10 +280,12 @@ export default function Home() {
   const [replyTo, setReplyTo] = useState(null); // যে মেসেজের রিপ্লাই দিচ্ছি
   const [menu, setMenu] = useState(null);       // { m, rect } — চেপে ধরা মেসেজ
   const [copied, setCopied] = useState(false);
+  const [warning, setWarning] = useState(''); // খারাপ শব্দ/ব্যক্তিগত তথ্যের সতর্কবার্তা
 
   const listRef = useRef(null);
   const inputRef = useRef(null);
   const typingTimer = useRef(null);
+  const warningTimer = useRef(null);
   const unseenId = useRef(null); // Stranger এর যে মেসেজ এখনো দেখা হয়নি (অন্য অ্যাপে থাকলে)
   const lastTyping = useRef(0);
 
@@ -422,12 +425,25 @@ export default function Home() {
     socket.emit('find');
   }
 
+  function showWarning(text) {
+    setWarning(text);
+    if (navigator.vibrate) navigator.vibrate([30, 60, 30]);
+    clearTimeout(warningTimer.current);
+    warningTimer.current = setTimeout(() => setWarning(''), 4000);
+  }
+
   function sendText(text) {
     if (!text || !connected) return;
     const id = makeId();
     const reply = replyTo ? { id: replyTo.id, text: replyTo.text.slice(0, 120) } : null;
     addMessage({ id, who: 'me', text, replyTo: reply, status: 'sending' });
     socket.emit('message', { id, text, replyTo: reply }, (res) => {
+      // সার্ভার আটকে দিলে মেসেজটা তালিকা থেকে সরিয়ে সতর্ক করা
+      if (res?.blocked) {
+        setMessages((prev) => prev.filter((m) => m.id !== id));
+        showWarning(BLOCK_MESSAGES[res.blocked]);
+        return;
+      }
       // সার্ভার জানালো মেসেজ পৌঁছেছে কিনা
       setMessages((prev) =>
         prev.map((m) =>
@@ -441,6 +457,15 @@ export default function Home() {
   // লেখা থাকলে পাঠাবে, খালি থাকলে 👍 পাঠাবে (Messenger এর মতো)
   function send() {
     const text = input.trim();
+    // পাঠানোর আগেই চেক: খারাপ শব্দ বা ব্যক্তিগত তথ্য থাকলে পাঠাবে না, লেখাটা বাক্সে থেকে যাবে
+    if (text) {
+      const check = checkMessage(text);
+      if (!check.ok) {
+        showWarning(BLOCK_MESSAGES[check.reason]);
+        inputRef.current?.focus();
+        return;
+      }
+    }
     sendText(text || '👍');
     setInput('');
     inputRef.current?.focus(); // কিবোর্ড খোলা থাকবে
@@ -527,7 +552,7 @@ export default function Home() {
 
           <main className="flex flex-1 flex-col items-center justify-center gap-5 p-6 text-center">
             
-            <h1 className="text-[26px] font-bold leading-tight">চলো কথা বলি</h1>
+            <h1 className="text-[26px] font-bold leading-tight">অচেনা কারো সাথে কথা বলো</h1>
             <p className="max-w-sm text-[15px] leading-relaxed text-[#b0b3b8]">
               কোনো নাম বা অ্যাকাউন্ট লাগবে না। একটা চাপেই একজন র‍্যান্ডম মানুষের সাথে চ্যাট শুরু হবে।
               ভালো না লাগলে "Next" চাপো।
@@ -540,7 +565,7 @@ export default function Home() {
                 className="h-5 w-5 shrink-0"
                 style={{ accentColor: BLUE }}
               />
-              আমার বয়স ১৮+ এবং আমি সবার সাথে ভদ্র আচরণ করব অঙ্গিকার করছি
+              আমার বয়স ১৮+ এবং আমি সবার সাথে ভদ্র আচরণ করব
             </label>
             <button
               onClick={findNew}
@@ -597,6 +622,7 @@ export default function Home() {
               <>
                 {/* কথোপকথনের শুরুতে Messenger এর মতো প্রোফাইল কার্ড */}
                 <div className="flex flex-col items-center gap-1 px-4 pb-6 pt-8 text-center">
+                  
                   <div className="mt-2 text-[18px] font-semibold">Stranger</div>
                   <div className="text-[13px] text-[#b0b3b8]">তোমরা BU Stranger এ কানেক্ট হয়েছো</div>
                   <div className="mt-3 text-[13px] font-extrabold tracking-wide text-[#e4e6eb]">
@@ -670,6 +696,16 @@ export default function Home() {
 
           {/* নিচের অংশ */}
           <div className="shrink-0 bg-black pb-[env(safe-area-inset-bottom)]">
+            {/* সতর্কবার্তা */}
+            {warning && (
+              <div
+                className="pop-in mx-3 mb-1 mt-2 rounded-2xl border border-[#5c2a2a] bg-[#2a1414] px-4 py-2.5 text-[13px] leading-snug text-[#ffb4b4]"
+                onClick={() => setWarning('')}
+              >
+                {warning}
+              </div>
+            )}
+
             {/* রিপ্লাই প্রিভিউ */}
             {replyTo && (
               <div className="flex items-start gap-2 border-t border-[#1c1c1d] px-4 py-2">

@@ -2,6 +2,7 @@
 const { createServer } = require('http');
 const next = require('next');
 const { Server } = require('socket.io');
+const { checkMessage } = require('./lib/filter');
 
 const dev = !process.argv.includes('--prod');
 const port = parseInt(process.env.PORT || '3000', 10);
@@ -59,11 +60,15 @@ app.prepare().then(() => {
     // মেসেজ: { id, text, replyTo: { id, text } অথবা null }
     // ack: মেসেজ সার্ভারে পৌঁছালে পাঠানো জনকে জানানো হয় (✓ পাঠানো হয়েছে)
     socket.on('message', (data, ack) => {
-      const reply = (ok) => typeof ack === 'function' && ack({ ok });
+      const reply = (ok, blocked) => typeof ack === 'function' && ack({ ok, blocked });
       if (!data || typeof data.text !== 'string' || typeof data.id !== 'string') return reply(false);
       const text = data.text.trim().slice(0, 500);
       if (!text) return reply(false);
       const id = data.id.slice(0, 40);
+
+      // খারাপ শব্দ বা ব্যক্তিগত তথ্য থাকলে পাঠানো হবে না
+      const check = checkMessage(text);
+      if (!check.ok) return reply(false, check.reason);
 
       let replyTo = null;
       if (data.replyTo && typeof data.replyTo.id === 'string' && typeof data.replyTo.text === 'string') {
