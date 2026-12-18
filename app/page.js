@@ -3,10 +3,218 @@ import { useEffect, useRef, useState } from 'react';
 import { socket } from '../lib/socket';
 
 const EMOJIS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
+const LONG_PRESS_MS = 450;   // কতক্ষণ চেপে ধরলে রিঅ্যাকশন মেনু আসবে
+const SWIPE_TRIGGER = 60;    // কত পিক্সেল টানলে রিপ্লাই হবে
+const SWIPE_MAX = 90;        // সর্বোচ্চ কতদূর টানা যাবে
 
 const makeId = () =>
   Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
+/* ---------------- একটা মেসেজের বাবল ---------------- */
+function Bubble({ m, original, connected, menuOpen, onLongPress, onReply, onReact, onQuoteClick }) {
+  const [dragX, setDragX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const start = useRef(null);
+  const mode = useRef('idle'); // idle | swipe | scroll | long
+  const timer = useRef(null);
+
+  const mine = m.who === 'me';
+  const reacts = [m.myReact, m.theirReact].filter(Boolean);
+
+  function clearTimer() {
+    clearTimeout(timer.current);
+    timer.current = null;
+  }
+
+  function onPointerDown(e) {
+    if (!connected) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    start.current = { x: e.clientX, y: e.clientY };
+    mode.current = 'idle';
+    clearTimer();
+    timer.current = setTimeout(() => {
+      mode.current = 'long';
+      if (navigator.vibrate) navigator.vibrate(25); // ফোনে হালকা কাঁপুনি
+      // আঙুল তোলার পর যে click আসে, সেটা যেন মেনু বন্ধ না করে দেয়
+      const block = (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+      };
+      window.addEventListener('click', block, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener('click', block, { capture: true }), 800);
+      onLongPress();
+    }, LONG_PRESS_MS);
+  }
+
+  function onPointerMove(e) {
+    if (!start.current) return;
+    const dx = e.clientX - start.current.x;
+    const dy = e.clientY - start.current.y;
+
+    if (mode.current === 'idle') {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+        mode.current = 'scroll'; // উপর-নিচে স্ক্রল করছে
+        clearTimer();
+      } else if (dx > 10 && dx > Math.abs(dy)) {
+        mode.current = 'swipe'; // ডানে টানছে
+        clearTimer();
+        setDragging(true);
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } else if (Math.abs(dx) > 10) {
+        clearTimer(); // বামে সরালে কিছুই হবে না
+      }
+    }
+
+    if (mode.current === 'swipe') {
+      // যত টানবে তত ভারী লাগবে, Messenger এর মতো
+      const x = Math.max(0, Math.min(SWIPE_MAX, dx * 0.75));
+      setDragX(x);
+    }
+  }
+
+  function finish() {
+    clearTimer();
+    if (mode.current === 'swipe' && dragX >= SWIPE_TRIGGER) {
+      if (navigator.vibrate) navigator.vibrate(15);
+      onReply();
+    }
+    start.current = null;
+    mode.current = 'idle';
+    setDragging(false);
+    setDragX(0);
+  }
+
+  const iconOpacity = Math.min(1, dragX / SWIPE_TRIGGER);
+  const ready = dragX >= SWIPE_TRIGGER;
+
+  return (
+    <div
+      className={`group relative flex max-w-[80%] flex-col ${mine ? 'items-end self-end' : 'items-start self-start'} ${
+        reacts.length ? 'mb-3' : ''
+      }`}
+    >
+      {/* রিঅ্যাকশন মেনু (চেপে ধরলে আসে) */}
+      {menuOpen && connected && (
+        <div
+          className="mb-1 flex items-center gap-0.5 rounded-full border border-[#2c3038] bg-[#181b21] px-1.5 py-1 shadow-xl"
+          onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {EMOJIS.map((em) => (
+            <button
+              key={em}
+              onClick={() => onReact(em)}
+              className={`rounded-full px-1.5 py-0.5 text-2xl transition active:scale-125 ${
+                m.myReact === em ? 'bg-[#2c3038]' : ''
+              }`}
+            >
+              {em}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className={`flex items-center gap-1 ${mine ? 'flex-row-reverse' : ''}`}>
+        {/* টানার সময় পেছনে ↩ চিহ্ন */}
+        <div className="relative">
+          <div
+            className="pointer-events-none absolute left-0 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-lg"
+            style={{
+              opacity: iconOpacity,
+              transform: `translateY(-50%) scale(${ready ? 1.15 : 0.6 + iconOpacity * 0.4})`,
+              background: ready ? '#ff6b4a' : '#23262d',
+              color: '#fff',
+              transition: 'background 0.15s, transform 0.15s',
+            }}
+          >
+            ↩
+          </div>
+
+          {/* মেসেজের বাবল */}
+          <div
+            id={'msg-' + m.id}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={finish}
+            onPointerCancel={finish}
+            onPointerLeave={() => mode.current !== 'swipe' && clearTimer()}
+            onContextMenu={(e) => e.preventDefault()}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              transform: `translateX(${dragX}px)`,
+              transition: dragging ? 'none' : 'transform 0.2s ease-out',
+              touchAction: 'pan-y',
+            }}
+            className={`bubble relative rounded-2xl px-3.5 py-2 leading-relaxed ${
+              mine ? 'rounded-br-sm bg-[#ff6b4a] text-white' : 'rounded-bl-sm bg-[#23262d]'
+            } ${menuOpen ? 'brightness-110' : ''}`}
+          >
+            {/* যে মেসেজের রিপ্লাই, সেটা উপরে ছোট করে */}
+            {m.replyTo && (
+              <div
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onQuoteClick();
+                }}
+                className={`mb-1.5 cursor-pointer rounded-lg border-l-4 px-2 py-1 text-xs ${
+                  mine ? 'border-white/70 bg-black/15' : 'border-[#ff6b4a] bg-black/25'
+                }`}
+              >
+                <div className="font-semibold opacity-90">
+                  {original ? (original.who === 'me' ? 'তুমি' : 'Stranger') : 'মেসেজ'}
+                </div>
+                <div className="line-clamp-2 opacity-80">{m.replyTo.text}</div>
+              </div>
+            )}
+
+            <div className="whitespace-pre-wrap break-words">{m.text}</div>
+
+            {/* রিঅ্যাকশন */}
+            {reacts.length > 0 && (
+              <div
+                className={`absolute -bottom-3.5 flex gap-0.5 rounded-full border border-[#0f1115] bg-[#2c3038] px-1.5 text-sm ${
+                  mine ? 'right-2' : 'left-2'
+                }`}
+              >
+                {reacts.map((r, i) => (
+                  <span key={i}>{r}</span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* কম্পিউটারে মাউস রাখলে ছোট বাটন (মোবাইলে দেখাবে না) */}
+        {connected && (
+          <div className="hidden gap-0.5 opacity-0 transition group-hover:opacity-100 [@media(hover:hover)]:flex">
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onLongPress();
+              }}
+              title="রিঅ্যাকশন"
+              className="rounded-full px-1.5 py-1 text-sm text-[#9aa0a6] hover:bg-[#23262d]"
+            >
+              😊
+            </button>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onReply();
+              }}
+              title="রিপ্লাই"
+              className="rounded-full px-1.5 py-1 text-sm text-[#9aa0a6] hover:bg-[#23262d]"
+            >
+              ↩
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- মূল পেজ ---------------- */
 export default function Home() {
   const [screen, setScreen] = useState('home'); // 'home' অথবা 'chat'
   const [agree, setAgree] = useState(false);
@@ -23,8 +231,6 @@ export default function Home() {
   const inputRef = useRef(null);
   const typingTimer = useRef(null);
   const lastTyping = useRef(0);
-  const touchStart = useRef(null);
-  const swiped = useRef(false);
 
   const addMessage = (msg) => setMessages((prev) => [...prev, msg]);
   const addSystem = (text) => addMessage({ id: makeId(), who: 'system', text });
@@ -50,9 +256,7 @@ export default function Home() {
     });
 
     socket.on('react', ({ id, emoji }) => {
-      setMessages((prev) =>
-        prev.map((m) => (m.id === id ? { ...m, theirReact: emoji } : m))
-      );
+      setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, theirReact: emoji } : m)));
     });
 
     socket.on('typing', () => {
@@ -65,6 +269,7 @@ export default function Home() {
       setTyping(false);
       setConnected(false);
       setReplyTo(null);
+      setActiveId(null);
       addSystem('Stranger চলে গেছে। নতুন কারো সাথে কথা বলতে "Next" চাপো।');
     });
 
@@ -123,17 +328,9 @@ export default function Home() {
 
   function react(m, emoji) {
     const newEmoji = m.myReact === emoji ? null : emoji; // একই ইমোজি আবার চাপলে মুছে যাবে
-    setMessages((prev) =>
-      prev.map((x) => (x.id === m.id ? { ...x, myReact: newEmoji } : x))
-    );
+    setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, myReact: newEmoji } : x)));
     socket.emit('react', { id: m.id, emoji: newEmoji });
     setActiveId(null);
-  }
-
-  // রিপ্লাই করা মূল মেসেজটা খুঁজে বের করা
-  function findOriginal(reply) {
-    if (!reply) return null;
-    return messages.find((x) => x.id === reply.id) || null;
   }
 
   function scrollToMessage(id) {
@@ -143,25 +340,6 @@ export default function Home() {
     el.classList.add('ring-2', 'ring-[#ff6b4a]');
     setTimeout(() => el.classList.remove('ring-2', 'ring-[#ff6b4a]'), 1200);
   }
-
-  // মোবাইলে মেসেজ ডানে সোয়াইপ করলে রিপ্লাই
-  function onTouchStart(e) {
-    const t = e.touches[0];
-    touchStart.current = { x: t.clientX, y: t.clientY };
-  }
-  function onTouchEnd(e, m) {
-    if (!touchStart.current) return;
-    const t = e.changedTouches[0];
-    const dx = t.clientX - touchStart.current.x;
-    const dy = Math.abs(t.clientY - touchStart.current.y);
-    touchStart.current = null;
-    if (dx > 60 && dy < 40 && connected) {
-      swiped.current = true; // সোয়াইপের পর মেনু খুলবে না
-      startReply(m);
-    }
-  }
-
-  const replyLabel = (who) => (who === 'me' ? 'তুমি' : 'Stranger');
 
   return (
     <div className="flex h-dvh flex-col">
@@ -208,116 +386,34 @@ export default function Home() {
         <main className="flex min-h-0 flex-1 flex-col">
           {/* মেসেজের তালিকা */}
           <div
-            className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 py-4 sm:px-5"
+            className="flex flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden px-3 py-4 sm:px-5"
             onClick={() => setActiveId(null)}
           >
             {connected && messages.length <= 1 && (
-              <div className="self-center pb-2 text-xs text-[#6b7078]">
-                টিপস: মেসেজে চাপ দিলে রিঅ্যাকশন আর রিপ্লাই, ডানে সোয়াইপ করলে সরাসরি রিপ্লাই
+              <div className="self-center pb-2 text-center text-xs text-[#6b7078]">
+                টিপস: মেসেজ চেপে ধরলে রিঅ্যাকশন, ডানে টানলে রিপ্লাই
               </div>
             )}
 
-            {messages.map((m) => {
-              if (m.who === 'system') {
-                return (
-                  <div key={m.id} className="self-center py-1.5 text-center text-sm text-[#9aa0a6]">
-                    {m.text}
-                  </div>
-                );
-              }
-
-              const mine = m.who === 'me';
-              const original = findOriginal(m.replyTo);
-              const reacts = [m.myReact, m.theirReact].filter(Boolean);
-
-              return (
-                <div
-                  key={m.id}
-                  className={`flex max-w-[80%] flex-col ${mine ? 'items-end self-end' : 'items-start self-start'} ${
-                    reacts.length ? 'mb-3' : ''
-                  }`}
-                >
-                  {/* রিঅ্যাকশন আর রিপ্লাই মেনু */}
-                  {activeId === m.id && connected && (
-                    <div
-                      className="mb-1 flex items-center gap-0.5 rounded-full border border-[#2c3038] bg-[#181b21] px-1.5 py-1 shadow-lg"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {EMOJIS.map((e) => (
-                        <button
-                          key={e}
-                          onClick={() => react(m, e)}
-                          className={`rounded-full px-1.5 py-0.5 text-xl transition active:scale-125 ${
-                            m.myReact === e ? 'bg-[#2c3038]' : ''
-                          }`}
-                        >
-                          {e}
-                        </button>
-                      ))}
-                      <button
-                        onClick={() => startReply(m)}
-                        className="ml-1 whitespace-nowrap rounded-full bg-[#23262d] px-2.5 py-1 text-sm"
-                      >
-                        ↩ রিপ্লাই
-                      </button>
-                    </div>
-                  )}
-
-                  {/* মেসেজের বাবল */}
-                  <div
-                    id={'msg-' + m.id}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (swiped.current) {
-                        swiped.current = false;
-                        return;
-                      }
-                      setActiveId(activeId === m.id ? null : m.id);
-                    }}
-                    onTouchStart={onTouchStart}
-                    onTouchEnd={(e) => onTouchEnd(e, m)}
-                    className={`bubble relative cursor-pointer rounded-2xl px-3.5 py-2 leading-relaxed transition ${
-                      mine
-                        ? 'rounded-br-sm bg-[#ff6b4a] text-white'
-                        : 'rounded-bl-sm bg-[#23262d]'
-                    }`}
-                  >
-                    {/* যে মেসেজের রিপ্লাই, সেটা উপরে ছোট করে */}
-                    {m.replyTo && (
-                      <div
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          scrollToMessage(m.replyTo.id);
-                        }}
-                        className={`mb-1.5 rounded-lg border-l-4 px-2 py-1 text-xs ${
-                          mine ? 'border-white/70 bg-black/15' : 'border-[#ff6b4a] bg-black/25'
-                        }`}
-                      >
-                        <div className="font-semibold opacity-90">
-                          {original ? replyLabel(original.who) : 'মেসেজ'}
-                        </div>
-                        <div className="line-clamp-2 opacity-80">{m.replyTo.text}</div>
-                      </div>
-                    )}
-
-                    <div className="whitespace-pre-wrap break-words">{m.text}</div>
-
-                    {/* রিঅ্যাকশন */}
-                    {reacts.length > 0 && (
-                      <div
-                        className={`absolute -bottom-3.5 flex gap-0.5 rounded-full border border-[#0f1115] bg-[#2c3038] px-1.5 text-sm ${
-                          mine ? 'right-2' : 'left-2'
-                        }`}
-                      >
-                        {reacts.map((r, i) => (
-                          <span key={i}>{r}</span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+            {messages.map((m) =>
+              m.who === 'system' ? (
+                <div key={m.id} className="self-center py-1.5 text-center text-sm text-[#9aa0a6]">
+                  {m.text}
                 </div>
-              );
-            })}
+              ) : (
+                <Bubble
+                  key={m.id}
+                  m={m}
+                  original={m.replyTo ? messages.find((x) => x.id === m.replyTo.id) : null}
+                  connected={connected}
+                  menuOpen={activeId === m.id}
+                  onLongPress={() => setActiveId(m.id)}
+                  onReply={() => startReply(m)}
+                  onReact={(em) => react(m, em)}
+                  onQuoteClick={() => scrollToMessage(m.replyTo.id)}
+                />
+              )
+            )}
 
             {typing && (
               <div className="self-start rounded-2xl rounded-bl-sm bg-[#23262d] px-3.5 py-2 text-sm text-[#9aa0a6]">
@@ -334,11 +430,12 @@ export default function Home() {
               <div className="flex items-center gap-2 border-b border-[#23262d] px-3 py-2">
                 <div className="min-w-0 flex-1 border-l-4 border-[#ff6b4a] pl-2">
                   <div className="text-xs font-semibold text-[#ff6b4a]">
-                    {replyLabel(replyTo.who)} কে রিপ্লাই
+                    {replyTo.who === 'me' ? 'তুমি' : 'Stranger'} কে রিপ্লাই
                   </div>
                   <div className="truncate text-sm text-[#9aa0a6]">{replyTo.text}</div>
                 </div>
                 <button
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => setReplyTo(null)}
                   className="rounded-full px-2 py-1 text-lg text-[#9aa0a6]"
                   aria-label="রিপ্লাই বাতিল"
