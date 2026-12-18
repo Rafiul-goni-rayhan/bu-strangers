@@ -96,8 +96,13 @@ export default function Home() {
     <div className="flex h-dvh flex-col">
       {/* উপরের বার */}
       <header className="flex items-center justify-between border-b border-[#23262d] px-5 py-3.5">
-        <div className="text-2xl font-bold tracking-wide">
-          BU-STRAN<span className="text-[#ff6b4a]">GER</span>
+        <div className="flex flex-col">
+          <div className="text-2xl font-bold tracking-wide">
+            BU STRAN<span className="text-[#ff6b4a]">GER</span>
+          </div>
+          <div className="text-[11px] text-[#9aa0a6]">
+            © Rafiul Goni Rayhan, CSE, BU
+          </div>
         </div>
         <div className="text-sm text-[#9aa0a6]">
           <b className="text-green-400">{online}</b> জন অনলাইনে
@@ -111,7 +116,6 @@ export default function Home() {
           <p className="max-w-md leading-relaxed text-[#9aa0a6]">
             কোনো নাম বা অ্যাকাউন্ট লাগবে না। একটা ক্লিকেই একজন র‍্যান্ডম মানুষের সাথে চ্যাট শুরু হবে।
             ভালো না লাগলে "Next" চাপো।
-            <p>প্রেম হারাম।হারামে নাই আরাম।  তাই এখানে প্রেম হবে না গ্যারান্টি</p>
           </p>
           <label className="flex cursor-pointer items-center gap-2 text-sm text-[#c4c7cc]">
             <input
@@ -190,14 +194,3 @@ export default function Home() {
     </div>
   );
 }
-
-
-/*
-echo "# bu-strangers" >> README.md
-git init
-git add README.md
-git commit -m "first commit"
-git branch -M main
-git remote add origin https://github.com/Rafiul-goni-rayhan/bu-strangers.git
-git push -u origin main
-*/

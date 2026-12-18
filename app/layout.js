@@ -1,7 +1,7 @@
 import './globals.css';
 
 export const metadata = {
-  title: 'Stranger — অচেনা কারো সাথে কথা বলো',
+  title: 'BU Stranger — অচেনা কারো সাথে কথা বলো',
   description: 'নাম ছাড়াই র‍্যান্ডম মানুষের সাথে চ্যাট করো',
 };
 
