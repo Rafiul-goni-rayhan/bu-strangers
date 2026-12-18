@@ -3,13 +3,15 @@
 html,
 body {
   height: 100%;
+  margin: 0;
+  overflow: hidden;            /* পুরো পেজ কখনো স্ক্রল হবে না, শুধু মেসেজের তালিকা */
   overscroll-behavior: none;
 }
 
 body {
-  font-family: "Hind Siliguri", "Noto Sans Bengali", system-ui, sans-serif;
-  background: #0f1115;
-  color: #e8e8ea;
+  font-family: "Hind Siliguri", "Noto Sans Bengali", system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: #000;
+  color: #e4e6eb;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -18,4 +20,37 @@ body {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
+}
+
+/* Messenger এর মতো "লিখছে" তিনটা ডট */
+@keyframes typing-dot {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
+.typing-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: #b0b3b8;
+  animation: typing-dot 1.2s infinite;
+}
+.typing-dot:nth-child(2) { animation-delay: 0.15s; }
+.typing-dot:nth-child(3) { animation-delay: 0.3s; }
+
+/* রিঅ্যাকশন মেনু হালকা লাফিয়ে আসবে */
+@keyframes pop-in {
+  from { transform: scale(0.6); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+.pop-in { animation: pop-in 0.16s ease-out; }
+
+/* খোঁজার সময় ঘুরন্ত বৃত্ত */
+@keyframes spin { to { transform: rotate(360deg); } }
+.spinner {
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  border: 3px solid #3a3b3c;
+  border-top-color: #0a7cff;
+  animation: spin 0.8s linear infinite;
 }

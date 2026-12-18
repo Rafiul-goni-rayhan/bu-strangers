@@ -16,7 +16,9 @@ app.prepare().then(() => {
 
   let waiting = null;          // যে ইউজার পার্টনারের জন্য অপেক্ষা করছে
   const partners = new Map();  // socket.id -> পার্টনারের socket
-  const lastMsg = new Map();   // spam ঠেকানোর জন্য
+  const lastMsg = new Map();   // spam ঠেকানোর জন্য: socket.id -> সাম্প্রতিক মেসেজের সময়গুলো
+  const MAX_MSGS = 8;          // ৪ সেকেন্ডে সর্বোচ্চ ৮টা মেসেজ
+  const WINDOW_MS = 4000;
 
   function sendOnlineCount() {
     io.emit('online', io.engine.clientsCount);
@@ -67,8 +69,13 @@ app.prepare().then(() => {
       }
 
       const now = Date.now();
-      if (now - (lastMsg.get(socket.id) || 0) < 300) return;
-      lastMsg.set(socket.id, now);
+      const recent = (lastMsg.get(socket.id) || []).filter((t) => now - t < WINDOW_MS);
+      if (recent.length >= MAX_MSGS) {
+        socket.emit('slow-down'); // খুব দ্রুত পাঠাচ্ছে
+        return;
+      }
+      recent.push(now);
+      lastMsg.set(socket.id, recent);
 
       const partner = partners.get(socket.id);
       if (partner) partner.emit('message', { id, text, replyTo });
