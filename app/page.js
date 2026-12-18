@@ -527,7 +527,7 @@ export default function Home() {
 
           <main className="flex flex-1 flex-col items-center justify-center gap-5 p-6 text-center">
             
-            <h1 className="text-[26px] font-bold leading-tight">চলো পরিচিত হই</h1>
+            <h1 className="text-[26px] font-bold leading-tight">চলো কথা বলি</h1>
             <p className="max-w-sm text-[15px] leading-relaxed text-[#b0b3b8]">
               কোনো নাম বা অ্যাকাউন্ট লাগবে না। একটা চাপেই একজন র‍্যান্ডম মানুষের সাথে চ্যাট শুরু হবে।
               ভালো না লাগলে "Next" চাপো।
@@ -597,7 +597,6 @@ export default function Home() {
               <>
                 {/* কথোপকথনের শুরুতে Messenger এর মতো প্রোফাইল কার্ড */}
                 <div className="flex flex-col items-center gap-1 px-4 pb-6 pt-8 text-center">
-                  <Avatar size={72} />
                   <div className="mt-2 text-[18px] font-semibold">Stranger</div>
                   <div className="text-[13px] text-[#b0b3b8]">তোমরা BU Stranger এ কানেক্ট হয়েছো</div>
                   <div className="mt-3 text-[13px] font-extrabold tracking-wide text-[#e4e6eb]">
