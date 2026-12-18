@@ -34,6 +34,34 @@ function Avatar({ size = 28 }) {
   );
 }
 
+/* ---------------- Seen / পৌঁছেছে / পাঠানো হয়েছে ---------------- */
+function MessageStatus({ status }) {
+  const circle = 'flex h-3.5 w-3.5 items-center justify-center rounded-full';
+  const check = (
+    <svg viewBox="0 0 16 16" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="2.5">
+      <path d="M3.5 8.5l3 3 6-7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+  const items = {
+    sending: { icon: <span className={`${circle} border border-[#8a8d91]`} />, text: 'পাঠানো হচ্ছে...' },
+    sent: { icon: <span className={`${circle} border border-[#8a8d91] text-[#8a8d91]`}>{check}</span>, text: 'পাঠানো হয়েছে' },
+    delivered: { icon: <span className={`${circle} bg-[#8a8d91] text-black`}>{check}</span>, text: 'পৌঁছেছে' },
+    seen: { icon: <Avatar size={14} />, text: 'দেখেছে' },
+    failed: { icon: <span className="text-[13px] text-[#f02849]">!</span>, text: 'যায়নি' },
+  };
+  const it = items[status] || items.sending;
+  return (
+    <div
+      className={`mt-1 flex items-center justify-end gap-1 self-end pr-1 text-[11px] ${
+        status === 'failed' ? 'text-[#f02849]' : status === 'seen' ? 'text-[#4da3ff]' : 'text-[#8a8d91]'
+      }`}
+    >
+      <span>{it.text}</span>
+      {it.icon}
+    </div>
+  );
+}
+
 /* ---------------- একটা মেসেজের বাবল ---------------- */
 function Bubble({ m, groupTop, groupBottom, original, connected, active, onLongPress, onReply, onQuoteClick }) {
   const [dragX, setDragX] = useState(0);
@@ -255,6 +283,7 @@ export default function Home() {
   const listRef = useRef(null);
   const inputRef = useRef(null);
   const typingTimer = useRef(null);
+  const unseenId = useRef(null); // Stranger এর যে মেসেজ এখনো দেখা হয়নি (অন্য অ্যাপে থাকলে)
   const lastTyping = useRef(0);
 
   const connected = status === 'connected';
@@ -277,7 +306,40 @@ export default function Home() {
     socket.on('message', (data) => {
       setTyping(false);
       addMessage({ id: data.id, who: 'them', text: data.text, replyTo: data.replyTo });
+      // পেজ সামনে খোলা থাকলে "দেখেছে", না হলে শুধু "পৌঁছেছে"
+      if (document.visibilityState === 'visible') {
+        socket.emit('seen', { id: data.id });
+        unseenId.current = null;
+      } else {
+        socket.emit('delivered', { id: data.id });
+        unseenId.current = data.id;
+      }
     });
+
+    // আমার মেসেজের অবস্থা আপডেট: ওই মেসেজ আর তার আগের সব মেসেজ
+    const RANK = { failed: -1, sending: 0, sent: 1, delivered: 2, seen: 3 };
+    const markUpTo = (id, newStatus) =>
+      setMessages((prev) => {
+        const idx = prev.findIndex((m) => m.id === id);
+        if (idx === -1) return prev;
+        return prev.map((m, i) =>
+          i <= idx && m.who === 'me' && (RANK[m.status] ?? 0) < RANK[newStatus]
+            ? { ...m, status: newStatus }
+            : m
+        );
+      });
+    socket.on('delivered', ({ id }) => markUpTo(id, 'delivered'));
+    socket.on('seen', ({ id }) => markUpTo(id, 'seen'));
+
+    // অন্য অ্যাপ বা ট্যাব থেকে ফিরে এলে না-দেখা মেসেজ "দেখেছে" হবে
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && unseenId.current) {
+        socket.emit('seen', { id: unseenId.current });
+        unseenId.current = null;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
 
     socket.on('slow-down', () => {
       addSystem('একটু ধীরে মেসেজ পাঠাও, শেষ মেসেজটা যায়নি');
@@ -307,6 +369,8 @@ export default function Home() {
     });
 
     return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
       socket.removeAllListeners();
       socket.disconnect();
     };
@@ -362,8 +426,15 @@ export default function Home() {
     if (!text || !connected) return;
     const id = makeId();
     const reply = replyTo ? { id: replyTo.id, text: replyTo.text.slice(0, 120) } : null;
-    socket.emit('message', { id, text, replyTo: reply });
-    addMessage({ id, who: 'me', text, replyTo: reply });
+    addMessage({ id, who: 'me', text, replyTo: reply, status: 'sending' });
+    socket.emit('message', { id, text, replyTo: reply }, (res) => {
+      // সার্ভার জানালো মেসেজ পৌঁছেছে কিনা
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === id && m.status === 'sending' ? { ...m, status: res?.ok ? 'sent' : 'failed' } : m
+        )
+      );
+    });
     setReplyTo(null);
   }
 
@@ -432,6 +503,7 @@ export default function Home() {
     idle: '',
   }[status];
 
+
   return (
     <div
       className="fixed inset-x-0 flex flex-col overflow-hidden bg-black"
@@ -454,8 +526,8 @@ export default function Home() {
           </header>
 
           <main className="flex flex-1 flex-col items-center justify-center gap-5 p-6 text-center">
-            <Avatar size={88} />
-            <h1 className="text-[26px] font-bold leading-tight">অচেনা কারো সাথে কথা বলো</h1>
+            
+            <h1 className="text-[26px] font-bold leading-tight">চলো পরিচিত হই</h1>
             <p className="max-w-sm text-[15px] leading-relaxed text-[#b0b3b8]">
               কোনো নাম বা অ্যাকাউন্ট লাগবে না। একটা চাপেই একজন র‍্যান্ডম মানুষের সাথে চ্যাট শুরু হবে।
               ভালো না লাগলে "Next" চাপো।
@@ -468,7 +540,7 @@ export default function Home() {
                 className="h-5 w-5 shrink-0"
                 style={{ accentColor: BLUE }}
               />
-              আমার বয়স ১৮+ এবং আমি সবার সাথে ভদ্র আচরণ করব
+              আমার বয়স ১৮+ এবং আমি সবার সাথে ভদ্র আচরণ করব অঙ্গিকার করছি
             </label>
             <button
               onClick={findNew}
@@ -551,9 +623,12 @@ export default function Home() {
                   const next = messages[i + 1];
                   const groupTop = !prev || prev.who !== m.who || !!m.replyTo;
                   const groupBottom = !next || next.who !== m.who || !!next.replyTo;
+                  // আমার শেষ মেসেজের নিচে seen দেখাবে, যদি এরপর Stranger কিছু না লিখে থাকে
+                  const showStatus =
+                    m.who === 'me' && !messages.slice(i + 1).some((x) => x.who !== 'system');
                   return (
+                    <div key={m.id} className="flex flex-col">
                     <Bubble
-                      key={m.id}
                       m={m}
                       groupTop={groupTop}
                       groupBottom={groupBottom}
@@ -564,6 +639,8 @@ export default function Home() {
                       onReply={() => startReply(m)}
                       onQuoteClick={() => scrollToMessage(m.replyTo.id)}
                     />
+                    {showStatus && <MessageStatus status={m.status} />}
+                    </div>
                   );
                 })}
 

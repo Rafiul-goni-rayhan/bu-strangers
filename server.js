@@ -57,10 +57,12 @@ app.prepare().then(() => {
     socket.on('find', () => findPartner(socket));
 
     // মেসেজ: { id, text, replyTo: { id, text } অথবা null }
-    socket.on('message', (data) => {
-      if (!data || typeof data.text !== 'string' || typeof data.id !== 'string') return;
+    // ack: মেসেজ সার্ভারে পৌঁছালে পাঠানো জনকে জানানো হয় (✓ পাঠানো হয়েছে)
+    socket.on('message', (data, ack) => {
+      const reply = (ok) => typeof ack === 'function' && ack({ ok });
+      if (!data || typeof data.text !== 'string' || typeof data.id !== 'string') return reply(false);
       const text = data.text.trim().slice(0, 500);
-      if (!text) return;
+      if (!text) return reply(false);
       const id = data.id.slice(0, 40);
 
       let replyTo = null;
@@ -72,14 +74,25 @@ app.prepare().then(() => {
       const recent = (lastMsg.get(socket.id) || []).filter((t) => now - t < WINDOW_MS);
       if (recent.length >= MAX_MSGS) {
         socket.emit('slow-down'); // খুব দ্রুত পাঠাচ্ছে
-        return;
+        return reply(false);
       }
       recent.push(now);
       lastMsg.set(socket.id, recent);
 
       const partner = partners.get(socket.id);
-      if (partner) partner.emit('message', { id, text, replyTo });
+      if (!partner) return reply(false);
+      partner.emit('message', { id, text, replyTo });
+      reply(true);
     });
+
+    // Stranger এর ফোনে মেসেজ পৌঁছেছে / Stranger মেসেজ দেখেছে
+    for (const event of ['delivered', 'seen']) {
+      socket.on(event, (data) => {
+        if (!data || typeof data.id !== 'string') return;
+        const partner = partners.get(socket.id);
+        if (partner) partner.emit(event, { id: data.id.slice(0, 40) });
+      });
+    }
 
     // রিঅ্যাকশন: { id, emoji } — emoji null হলে রিঅ্যাকশন মুছে যাবে
     const EMOJIS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
