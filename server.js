@@ -54,15 +54,33 @@ app.prepare().then(() => {
 
     socket.on('find', () => findPartner(socket));
 
-    socket.on('message', (text) => {
-      if (typeof text !== 'string') return;
-      text = text.trim().slice(0, 500);
+    // মেসেজ: { id, text, replyTo: { id, text } অথবা null }
+    socket.on('message', (data) => {
+      if (!data || typeof data.text !== 'string' || typeof data.id !== 'string') return;
+      const text = data.text.trim().slice(0, 500);
       if (!text) return;
+      const id = data.id.slice(0, 40);
+
+      let replyTo = null;
+      if (data.replyTo && typeof data.replyTo.id === 'string' && typeof data.replyTo.text === 'string') {
+        replyTo = { id: data.replyTo.id.slice(0, 40), text: data.replyTo.text.slice(0, 120) };
+      }
+
       const now = Date.now();
       if (now - (lastMsg.get(socket.id) || 0) < 300) return;
       lastMsg.set(socket.id, now);
+
       const partner = partners.get(socket.id);
-      if (partner) partner.emit('message', text);
+      if (partner) partner.emit('message', { id, text, replyTo });
+    });
+
+    // রিঅ্যাকশন: { id, emoji } — emoji null হলে রিঅ্যাকশন মুছে যাবে
+    const EMOJIS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
+    socket.on('react', (data) => {
+      if (!data || typeof data.id !== 'string') return;
+      const emoji = EMOJIS.includes(data.emoji) ? data.emoji : null;
+      const partner = partners.get(socket.id);
+      if (partner) partner.emit('react', { id: data.id.slice(0, 40), emoji });
     });
 
     socket.on('typing', () => {

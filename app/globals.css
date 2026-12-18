@@ -1,7 +1,21 @@
 @import "tailwindcss";
 
+html,
+body {
+  height: 100%;
+  overscroll-behavior: none;
+}
+
 body {
   font-family: "Hind Siliguri", "Noto Sans Bengali", system-ui, sans-serif;
   background: #0f1115;
   color: #e8e8ea;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* মেসেজে চাপলে লেখা সিলেক্ট হয়ে না যায় */
+.bubble {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
