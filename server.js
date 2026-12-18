@@ -1,0 +1,85 @@
+// Next.js আর Socket.io একসাথে চালানোর সার্ভার
+const { createServer } = require('http');
+const next = require('next');
+const { Server } = require('socket.io');
+
+const dev = !process.argv.includes('--prod');
+const port = parseInt(process.env.PORT || '3000', 10);
+const hostname = '0.0.0.0';
+
+const app = next({ dev, hostname, port });
+const handle = app.getRequestHandler();
+
+app.prepare().then(() => {
+  const httpServer = createServer((req, res) => handle(req, res));
+  const io = new Server(httpServer);
+
+  let waiting = null;          // যে ইউজার পার্টনারের জন্য অপেক্ষা করছে
+  const partners = new Map();  // socket.id -> পার্টনারের socket
+  const lastMsg = new Map();   // spam ঠেকানোর জন্য
+
+  function sendOnlineCount() {
+    io.emit('online', io.engine.clientsCount);
+  }
+
+  // জোড়া ভেঙে দেওয়া
+  function leave(socket) {
+    if (waiting && waiting.id === socket.id) waiting = null;
+    const partner = partners.get(socket.id);
+    if (partner) {
+      partners.delete(socket.id);
+      partners.delete(partner.id);
+      partner.emit('partner-left');
+    }
+  }
+
+  // নতুন পার্টনার খোঁজা
+  function findPartner(socket) {
+    leave(socket);
+    if (waiting && waiting.connected && waiting.id !== socket.id) {
+      const other = waiting;
+      waiting = null;
+      partners.set(socket.id, other);
+      partners.set(other.id, socket);
+      socket.emit('matched');
+      other.emit('matched');
+    } else {
+      waiting = socket;
+      socket.emit('waiting');
+    }
+  }
+
+  io.on('connection', (socket) => {
+    sendOnlineCount();
+
+    socket.on('find', () => findPartner(socket));
+
+    socket.on('message', (text) => {
+      if (typeof text !== 'string') return;
+      text = text.trim().slice(0, 500);
+      if (!text) return;
+      const now = Date.now();
+      if (now - (lastMsg.get(socket.id) || 0) < 300) return;
+      lastMsg.set(socket.id, now);
+      const partner = partners.get(socket.id);
+      if (partner) partner.emit('message', text);
+    });
+
+    socket.on('typing', () => {
+      const partner = partners.get(socket.id);
+      if (partner) partner.emit('typing');
+    });
+
+    socket.on('stop', () => leave(socket));
+
+    socket.on('disconnect', () => {
+      leave(socket);
+      lastMsg.delete(socket.id);
+      sendOnlineCount();
+    });
+  });
+
+  httpServer.listen(port, hostname, () => {
+    console.log(`Stranger চালু হয়েছে: http://localhost:${port}`);
+  });
+});
